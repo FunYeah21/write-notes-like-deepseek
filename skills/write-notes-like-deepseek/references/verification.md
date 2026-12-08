@@ -14,8 +14,8 @@
    - 兼容：CRLF/BOM 自动归一。
 
 3. **`verify-archived`**（`scripts/verify-archived-agent-notes.ts`，标配）
-   - 每篇归档：头部布局逐行校验（L3 `Status: implemented` / L4 `Archived: YYYY-MM-DD` 紧邻 / L5 空行）。不承认 `Superseded-by:` 字段。
-   - `archived/manifest.json`：每个文件有封印条目、每条目有对应文件、sha256 与磁盘内容一致（冻结 = 不可篡改的机械含义）。
+   - 每篇归档：头部布局逐行校验（L3 `Status: implemented`（或 `状态：已实现`） / L4 `Archived: YYYY-MM-DD` 紧邻 / L5 空行）。不承认 `Superseded-by:` 字段。
+   - `archived/manifest.json`：每个文件有封印条目、每条目有对应文件、sha256 与磁盘内容一致（冻结 = 不可篡改的机械含义）。哈希前先把换行统一为 LF，Windows CRLF 检出与 Linux CI 的 LF 得到同一封印；manifest 损坏时归档脚本直接报错退出，不会重建而丢失既有封印。
    - append-only：有 git 时与基线 ref 的 manifest 逐条对比（env `AGENT_NOTE_ARCHIVE_BASE_REF`，本地默认 HEAD）。CI 必须指向变更前的 commit（本仓库 workflow：PR 用 `pull_request.base.sha`，push 用 `github.event.before`），用 HEAD 等于没查。已封印条目被改/删即报错；**无 git 自动降级**为哈希自校验并打印提示——不用 git 一样能跑，只是少了版本基线对照。
    - `--write`：先证明既有封印未变，再为未封印文件追加封印（历史语料补齐用这个）。
 

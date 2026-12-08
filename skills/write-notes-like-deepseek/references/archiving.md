@@ -87,7 +87,7 @@ CLI 依次完成：
    ...
    ```
 2. **物理移动**：`implemented/<class>/...` → `archived/<class>/...`（git 场景建议用 `git mv` 保留历史，CLI 用文件移动实现，无 git 同样工作）。
-3. **封印入 `archived/manifest.json`**：记录该文件的 SHA-256。封印后任何对归档内容的篡改都会被 `verify-archived` 报警。
+3. **封印入 `archived/manifest.json`**：记录该文件的 SHA-256（换行统一为 LF 后计算，跨平台一致）。封印后任何对归档内容的篡改都会被 `verify-archived` 报警。
 4. **入站死链报告**：扫描活跃笔记里指向该笔记的 Markdown 相对链接（精确链接解析，非文本子串），列出需人工修复的清单。
 5. **可选 `--superseded-by`**：校验新笔记存在，并在**新笔记**末尾补一条指向归档路径的相对链接。不改归档篇。
 

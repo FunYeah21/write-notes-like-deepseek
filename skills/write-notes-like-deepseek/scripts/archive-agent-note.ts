@@ -2,11 +2,20 @@
  * CLI tool to archive an implemented Agent Note with frozen manifest sealing.
  * Usage: npx tsx <skill-dir>/scripts/archive-agent-note.ts .agents/notes/implemented/<class>/<filename>.md [--superseded-by <new-note-path>]
  * --superseded-by writes a relative link into the NEW note, never into the archived file.
+ *
+ * All validation (status line, destination, manifest) happens before any file
+ * is touched, so a failed run leaves the tree unchanged.
  */
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { agentNoteRoot, AGENT_NOTE_CLASSES, walkAgentNoteTree } from "./agent-note-tree.ts";
+import {
+  agentNoteRoot,
+  AGENT_NOTE_CLASSES,
+  archiveSeal,
+  IMPLEMENTED_STATUS_RE,
+  normalizeEol,
+  walkAgentNoteTree,
+} from "./agent-note-tree.ts";
 
 const args = process.argv.slice(2);
 const targetArg = args[0];
@@ -51,12 +60,16 @@ if (!AGENT_NOTE_CLASSES.includes(cls as any)) {
   process.exit(1);
 }
 
-// 1. Read and update content with Archived line
+// 1. Read and update content with Archived line.
+// Work on LF-normalized lines, then write back with the file's original line
+// ending (CRLF checkouts on Windows must keep working and stay CRLF).
 const raw = readFileSync(targetPath, "utf8");
-const lines = raw.split("\n");
-const statusIdx = lines.findIndex((l) => l === "Status: implemented");
+const hasBom = raw.startsWith("\uFEFF");
+const eol = /\r\n/.test(raw) ? "\r\n" : "\n";
+const lines = normalizeEol(raw).split("\n");
+const statusIdx = lines.findIndex((l) => IMPLEMENTED_STATUS_RE.test(l));
 if (statusIdx === -1) {
-  console.error("Error: note must contain `Status: implemented` to be archived");
+  console.error("Error: note must contain `Status: implemented` (or `状态：已实现`) to be archived");
   process.exit(1);
 }
 
@@ -81,11 +94,10 @@ if (successorPath) {
 }
 
 const oldTitle = (lines[0] ?? "").replace(/^# Agent Note[:：] ?/, "").trim() || basename(filename, ".md");
-const updatedContent = lines.join("\n");
+const updatedContent = (hasBom ? "\uFEFF" : "") + lines.join(eol);
 
 // 2. Determine archived destination
 const archivedDir = join(agentNoteRoot, "archived", cls);
-mkdirSync(archivedDir, { recursive: true });
 const archivedPath = join(archivedDir, filename);
 
 if (existsSync(archivedPath)) {
@@ -94,11 +106,8 @@ if (existsSync(archivedPath)) {
   process.exit(1);
 }
 
-writeFileSync(targetPath, updatedContent, "utf8");
-renameSync(targetPath, archivedPath);
-console.log(`Moved: ${relToRoot} -> archived/${cls}/${filename}`);
-
-// 3. Update archived/manifest.json with SHA-256 seal
+// 3. Load manifest BEFORE moving anything. A corrupt manifest is a hard error:
+// silently recreating it would drop every existing seal.
 const manifestPath = join(agentNoteRoot, "archived", "manifest.json");
 interface Manifest {
   version: 1;
@@ -108,23 +117,32 @@ let manifest: Manifest = { version: 1, files: {} };
 if (existsSync(manifestPath)) {
   try {
     manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    if (!manifest || typeof manifest.files !== "object" || manifest.files === null) throw new Error("missing files map");
   } catch (e) {
-    console.warn("Warning: existing manifest.json was invalid, creating fresh");
+    console.error(`Error: archived/manifest.json is invalid (${(e as Error).message}).`);
+    console.error("Refusing to archive: recreating it would discard existing seals. Restore it from git and retry.");
+    process.exit(1);
   }
 }
 
+// 4. Move + seal
+mkdirSync(archivedDir, { recursive: true });
+writeFileSync(targetPath, updatedContent, "utf8");
+renameSync(targetPath, archivedPath);
+console.log(`Moved: ${relToRoot} -> archived/${cls}/${filename}`);
+
 const newArchivedRel = `archived/${cls}/${filename}`;
-const sha256 = `sha256:${createHash("sha256").update(readFileSync(archivedPath)).digest("hex")}`;
-manifest.files[newArchivedRel] = sha256;
+const seal = archiveSeal(readFileSync(archivedPath));
+manifest.files[newArchivedRel] = seal;
 
 // Deterministic sort keys
 const sortedFiles = Object.fromEntries(
   Object.entries(manifest.files).sort(([a], [b]) => a.localeCompare(b))
 );
 writeFileSync(manifestPath, JSON.stringify({ version: 1, files: sortedFiles }, null, 2) + "\n", "utf8");
-console.log(`Sealed in archived/manifest.json with hash ${sha256.slice(0, 16)}...`);
+console.log(`Sealed in archived/manifest.json with hash ${seal.slice(0, 16)}...`);
 
-// 4. Scan inbound links in active notes (precise markdown-link resolution)
+// 5. Scan inbound links in active notes (precise markdown-link resolution)
 const { notes } = walkAgentNoteTree();
 const inboundFound: string[] = [];
 const LINK_REGEX = /\[([^\]]+)\]\(([^)]+)\)/g;
@@ -160,8 +178,13 @@ if (inboundFound.length > 0) {
 if (successorPath && successorRel) {
   const relLink = relative(dirname(successorPath), archivedPath).replace(/\\/g, "/");
   const newRaw = readFileSync(successorPath, "utf8");
+  const successorEol = /\r\n/.test(newRaw) ? "\r\n" : "\n";
   if (!newRaw.includes(`archived/${cls}/${filename}`) && !newRaw.includes(relLink)) {
-    writeFileSync(successorPath, `${newRaw.replace(/\s*$/, "")}\n\n[历史快照：${oldTitle}](${relLink})\n`, "utf8");
+    writeFileSync(
+      successorPath,
+      `${newRaw.replace(/\s*$/, "")}${successorEol}${successorEol}[历史快照：${oldTitle}](${relLink})${successorEol}`,
+      "utf8",
+    );
     console.log(`Linked from ${successorRel}: [历史快照：${oldTitle}](${relLink})`);
   }
 }

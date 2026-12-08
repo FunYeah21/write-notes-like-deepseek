@@ -2,6 +2,7 @@
  * Shared structural source of truth for the Agent Note tree.
  * Portable: resolves .agents/notes from cwd (or AGENT_NOTE_ROOT env).
  */
+import { createHash } from 'node:crypto'
 import { readdirSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
@@ -29,6 +30,28 @@ const AGENT_NOTE_LIFECYCLES = ['proposed', 'implemented', 'rejected'] as const
 export const AGENT_NOTE_CLASSES = ['feature', 'bug-fix', 'simplification', 'architecture', 'process', 'testing'] as const
 const AGENT_NOTE_ARCHIVE = 'archived'
 const ROOT_ALLOWLIST = new Set(['AGENTS.md', 'CLAUDE.md'])
+
+/** `Status:` line of an implemented note; English or Chinese form, same as verify-agent-note-format. */
+export const IMPLEMENTED_STATUS_RE = /^Status: implemented$|^状态[:：] ?(?:implemented|已实现)$/
+
+/** Strip BOM and normalize CRLF / CR to LF. */
+export function normalizeEol(text: string): string {
+  return text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+}
+
+/**
+ * Archive seal: SHA-256 over the note with line endings normalized to LF.
+ * Line-ending agnostic so a note sealed on Windows (CRLF checkout, e.g.
+ * core.autocrlf=true) still verifies on Linux CI (LF), and vice versa.
+ * For LF-only files this equals the hash of the raw bytes, so seals written
+ * by earlier versions stay valid.
+ */
+export function archiveSeal(content: Buffer | string): string {
+  const text = typeof content === 'string' ? content : content.toString('utf8')
+  const hasBom = text.startsWith('\uFEFF')
+  const body = (hasBom ? '\uFEFF' : '') + normalizeEol(text)
+  return `sha256:${createHash('sha256').update(body, 'utf8').digest('hex')}`
+}
 
 export interface AgentNote {
   lifecycle: string

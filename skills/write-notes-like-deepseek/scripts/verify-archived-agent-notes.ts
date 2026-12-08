@@ -6,11 +6,10 @@
  *   npx tsx <skill-dir>/scripts/verify-archived-agent-notes.ts --write  # verify, then seal unsealed files
  * Env: AGENT_NOTE_ARCHIVE_BASE_REF (default HEAD) — git ref the manifest is compared against.
  */
-import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { agentNoteRoot } from "./agent-note-tree.ts";
+import { agentNoteRoot, archiveSeal, IMPLEMENTED_STATUS_RE, normalizeEol } from "./agent-note-tree.ts";
 
 const isWrite = process.argv.includes("--write");
 const errors: string[] = [];
@@ -38,10 +37,10 @@ if (existsSync(archivedDir)) scan(archivedDir);
 const TITLE_RE = /^# Agent Note[:：] ?\S/;
 const ARCHIVED_RE = /^Archived: \d{4}-\d{2}-\d{2}$/;
 for (const rel of files) {
-  const lines = readFileSync(join(archivedDir, rel), "utf8").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n");
+  const lines = normalizeEol(readFileSync(join(archivedDir, rel), "utf8")).split("\n");
   if (!TITLE_RE.test(lines[0] ?? "")) fail(`${rel} — line 1 must be \`# Agent Note: <title>\``);
   if (lines[1] !== "") fail(`${rel} — line 2 must be blank`);
-  if (lines[2] !== "Status: implemented") fail(`${rel} — line 3 must be \`Status: implemented\``);
+  if (!IMPLEMENTED_STATUS_RE.test(lines[2] ?? "")) fail(`${rel} — line 3 must be \`Status: implemented\` (or \`状态：已实现\`)`);
   if (!ARCHIVED_RE.test(lines[3] ?? "")) fail(`${rel} — line 4 must be \`Archived: YYYY-MM-DD\` immediately below Status`);
   if (lines[4] !== "") fail(`${rel} — line 5 must be blank after Archived`);
 }
@@ -61,7 +60,7 @@ if (existsSync(manifestPath)) {
 }
 
 const sealOf = (relFromRoot: string) =>
-  `sha256:${createHash("sha256").update(readFileSync(join(agentNoteRoot, relFromRoot))).digest("hex")}`;
+  archiveSeal(readFileSync(join(agentNoteRoot, relFromRoot)));
 
 for (const rel of files) {
   const key = `archived/${rel}`;

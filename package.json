@@ -16,6 +16,7 @@
     "build-board": "npx tsx skills/write-notes-like-deepseek/scripts/build-board.ts --init board.html '工程决策看板'",
     "import-dsh-notes": "npx tsx scripts/import-dsh-notes.ts",
     "export-assets": "bash scripts/export-assets.sh",
+    "test-archive": "node scripts/test-archive.mjs",
     "test-skill-install": "node scripts/test-skill-install.mjs"
   }
 }
